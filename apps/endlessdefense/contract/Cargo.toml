@@ -1,0 +1,36 @@
+[package]
+name = "endlessdefense"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+test = false
+
+[[bin]]
+name = "endlessdefense"
+path = "src/main.rs"
+required-features = ["entrypoints"]
+test = false
+bench = false
+
+[features]
+entrypoints = []
+dev = ["thruput-sdk/dev", "flyby-engine/dev"]
+
+[dependencies]
+flyby-engine = { workspace = true }
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+thruput-sdk = { workspace = true, features = ["alloc"] }
+
+[target.'cfg(not(target_arch = "riscv32"))'.dependencies]
+thruput-sdk = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+endlessdefense = { path = ".", features = ["dev"] }
+flyby-port = { workspace = true, features = ["dev"] }
+flyby-token = { workspace = true, features = ["dev"] }

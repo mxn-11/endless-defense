@@ -1,0 +1,16 @@
+{
+  "name": "@flyby/endlessdefense",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "test -e ../../contracts/engine/${PWD##*/}.rv32a || { echo Build the contracts first: npm run contracts -- ${PWD##*/} >&2; exit 1; } && (flyby link && node deploy.ts --replace || test $? = 3) && vite --host 127.0.0.1 --port 5180",
+    "build": "flyby link && vite build"
+  },
+  "dependencies": {
+    "@flyby/sdk": "*",
+    "@stellar/stellar-sdk": "17.4.0",
+    "@thruputchain/client": "0.32.0"
+  },
+  "devDependencies": { "vite": "8.4.5" }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "endlessdefense",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "setup": "command -v cargo >/dev/null || { echo \"This needs Rust, from https://rustup.rs. Then open a new terminal and run it again.\" >&2; exit 1; }; cargo install thruput --version 0.49.1 --locked $(.tools/bin/thruput --version >/dev/null 2>&1 || echo --force) --root .tools && echo Done, and your PATH can stay as it is. Next: npm run contracts",
+    "contracts": "sh contracts/build.sh",
+    "new": "flyby new",
+    "dev": "npm run dev -w @flyby/endlessdefense",
+    "check": "flyby link && tsc",
+    "postinstall": "flyby link"
+  },
+  "dependencies": {
+    "@flyby/sdk": "https://flyby.network/flyby-sdk-d679bde7.tgz"
+  },
+  "overrides": {
+    "axios": "1.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024", "dom", "dom.iterable", "dom.asynciterable"],
+    "module": "nodenext",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": false,
+    "skipLibCheck": true
+  },
+  "include": ["*.ts", "examples", "evidence", "sdk/*.ts", "sdk/src", "gateway/src", "gateway/scripts", "gateway/test", "live", "apps", "site/src", "site/first-app.check.ts", "site/from-soroban.check.ts"],
+  "exclude": ["**/node_modules", "**/dist", "apps/*/vite.config.ts", "apps/holdfast/page", "apps/holdfast/scripts"]
+}

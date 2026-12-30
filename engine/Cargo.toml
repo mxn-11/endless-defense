@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["apps/*/contract"]
+# `apps` is a link, so that every source is inside this folder: cargo puts the full path of any other into the build.
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+thruput-sdk = "=0.67.0"
+thruput-erc20-if = "=0.1.83"
+flyby-engine = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-port = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-token = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-feed = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-tasks = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-random = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-keys = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-testapp = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+
+# The session tests run whole games; unoptimized they take minutes.
+[profile.dev]
+opt-level = 1

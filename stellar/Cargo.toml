@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["apps/*/stellar"]
+# Its test snapshots stay in an older clone, without a Cargo.toml.
+# `apps` is a link, so that every source is inside this folder: cargo puts the full path of any other into the build.
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+soroban-sdk = "=30.0.0"
+flyby-stellar = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+flyby-hub = { git = "https://github.com/FlybyNetwork/flyby", rev = "d679bde7a22ecba0203d05832ed9d81f7f9e8001" }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

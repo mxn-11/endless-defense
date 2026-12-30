@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Endless Defense — tower defense on Flyby</title>
+    <meta name="description" content="Endless tower defense on Flyby: waves never stop, the session contract settles every wave and score settles on Stellar testnet." />
+    <link rel="icon" href="data:," />
+    <link rel="preload" as="image" href="tower.webp" />
+    <link rel="preload" as="image" href="enemy.webp" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>🛡️ Endless Defense</h1>
+        <p class="tag">endless tower defense on Flyby · waves never stop · unaudited testnet, test money</p>
+      </header>
+      <section class="hud" aria-label="Run status">
+        <div><span>Wave</span><strong id="wave">–</strong></div>
+        <div><span>Lives</span><strong id="lives">–</strong></div>
+        <div><span>Gold</span><strong id="gold">–</strong></div>
+        <div><span>Score</span><strong id="score">–</strong></div>
+        <div><span>On Stellar</span><strong id="there">0</strong></div>
+      </section>
+      <canvas id="field" width="960" height="540" aria-label="Tower defense field"></canvas>
+      <p id="banner" role="status"></p>
+      <p id="notice" role="status">Looking for the session…</p>
+      <section class="controls">
+        <label>Difficulty
+          <select id="difficulty">
+            <option value="0">🌱 Easy</option>
+            <option value="1" selected>⚔️ Normal</option>
+            <option value="2">💀 Hard</option>
+          </select>
+        </label>
+        <div class="towers" role="group" aria-label="Tower type">
+          <button data-kind="0" class="kind on">🔫 Blaster · 40</button>
+          <button data-kind="1" class="kind">❄️ Frost · 60</button>
+          <button data-kind="2" class="kind">💥 Cannon · 90</button>
+        </div>
+        <p class="hint">Tap a glowing pad to build. Tap a tower to upgrade it for 60 gold. The AI director adapts each wave to your defense.</p>
+        <div class="row">
+          <button id="over">▶ Enter &amp; start run</button>
+          <button id="waveBtn">🌊 Start wave</button>
+          <button id="commit">💾 Commit score</button>
+          <button id="home">🏠 Bring home</button>
+        </div>
+      </section>
+      <footer>Every wave is settled by the Flyby session contract in realtime; score commits to Stellar testnet. Built with Flyby by Ash Francis. Unaudited prototype — test money only.</footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
