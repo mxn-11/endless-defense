@@ -30,7 +30,13 @@ const NATIVE_FACE = [-1, -1, -1, 1];
 // (extent ≈113) stays inside W when aiming right.
 const W = 960, H = 810;
 const PATH = [[-50,260],[310,260],[310,495],[650,495],[650,280],[1010,280]] as const;
-const PADS = [[150,385],[150,178],[435,370],[435,625],[555,385],[555,625],[775,405],[775,185],[150,625],[840,530],[435,185],[840,405]] as const;
+// Pads sit at strategic points, not on a grid: inside/outside each
+// bend so one tower covers two path segments, spread early/mid/late.
+// Verified geometry: min inter-pad 152px (tap radius 66, pad ellipse
+// 104 wide — no overlap, no ambiguous taps), path distance 85-140px,
+// and a ★3 sprite stays inside the canvas on every pad (top margin
+// 6px aiming straight up, left 12, right 32, bottom 136).
+const PADS = [[125,175],[305,175],[190,385],[230,585],[410,400],[555,355],[420,630],[575,630],[560,190],[775,180],[815,420]] as const;
 const KINDS = [
   { name:"Blaster", cost:40, range:190, dmg:9,  rate:.42, tint:"none",                 splash:0,  slow:0 },
   { name:"Frost",   cost:60, range:175, dmg:4,  rate:.7,  tint:"hue-rotate(55deg) saturate(1.6)", splash:0, slow:.55 },
