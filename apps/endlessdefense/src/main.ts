@@ -20,6 +20,10 @@ const cv = $("field") as HTMLCanvasElement, ctx = cv.getContext("2d")!;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const towerImg = new Image(); towerImg.src = "tower.webp";
 const enemyImg = new Image(); enemyImg.src = "enemy.webp";
+const bossImg = new Image(); bossImg.src = "boss.webp";
+// Native sprite facing: the enemy art faces left, the boss art faces
+// right. Sprites are mirrored whenever travel direction disagrees.
+const NATIVE_FACE = [-1, -1, -1, 1];
 // H carries 130px of headroom above the top pads so a tower sprite
 // (idle top ≈ pad-93, turret aiming straight up ≈ pad-169 at max level)
 // never clips the canvas top; right pads sit at x=840 so the barrel
@@ -33,7 +37,7 @@ const KINDS = [
   { name:"Cannon",  cost:90, range:215, dmg:30, rate:1.25,tint:"hue-rotate(-55deg) saturate(1.8)", splash:70, slow:0 },
 ];
 type Tower = { pad:number; kind:number; level:number; cool:number; angle:number; recoil:number; flash:number };
-type Enemy = { d:number; hp:number; max:number; speed:number; kind:number; slowUntil:number; x:number; y:number; lane:number };
+type Enemy = { d:number; hp:number; max:number; speed:number; kind:number; slowUntil:number; x:number; y:number; lane:number; face:number };
 type Shot = { x:number; y:number; px:number; py:number; target:Enemy; tx:number; ty:number; kind:number; dmg:number };
 let towers: Tower[] = [], enemies: Enemy[] = [], shots: Shot[] = [];
 let selKind = 0, entered = false, localMode = false;
@@ -52,7 +56,12 @@ function posAt(d:number){
   }
   return { x:1010, y:280, dx:1, dy:0 };
 }
-function place(e:Enemy){ const p=posAt(e.d); e.x=p.x-p.dy*e.lane; e.y=p.y+p.dx*e.lane; }
+function place(e:Enemy){
+  const p=posAt(e.d); e.x=p.x-p.dy*e.lane; e.y=p.y+p.dx*e.lane;
+  // Face the way we walk; on vertical segments keep the last
+  // horizontal facing instead of snapping.
+  if(p.dx>.1) e.face=1; else if(p.dx<-.1) e.face=-1;
+}
 const PATH_LEN = (()=>{let s=0;for(let i=0;i<PATH.length-1;i++)s+=Math.hypot(PATH[i+1]![0]-PATH[i]![0],PATH[i+1]![1]-PATH[i]![1]);return s;})();
 
 function hud(){
@@ -82,7 +91,7 @@ function spawn(){
   const hpBase = 20*Math.pow(1.21,wave-1)*(1+difficulty*.55);
   const mult = [1,.55,3.1,16][kind]!, spd = [46,86,30,24][kind]!*(1+wave*.012)*(1+difficulty*.12);
   const e:Enemy={ d:0, hp:hpBase*mult, max:hpBase*mult, speed:spd, kind, slowUntil:0, x:-50, y:260,
-    lane: kind===3?0:(Math.random()*2-1)*15 };
+    lane: kind===3?0:(Math.random()*2-1)*15, face:1 };
   place(e); enemies.push(e);
   return spd;
 }
@@ -234,14 +243,20 @@ function draw(now:number){
   });
   // enemies
   for(const e of [...enemies].sort((a,b)=>a.y-b.y)){
-    const eh=[80,66,114,152][e.kind]!, ew=eh*enemyImg.naturalWidth/Math.max(1,enemyImg.naturalHeight);
+    const img=e.kind===3?bossImg:enemyImg;
+    const eh=[80,66,114,152][e.kind]!, ew=eh*img.naturalWidth/Math.max(1,img.naturalHeight);
     const bob=reduced?0:Math.abs(Math.sin(now/170+e.d/30))*4;
     ctx.fillStyle="#000a"; ctx.beginPath(); ctx.ellipse(e.x,e.y+8,ew*.42,9,0,0,7); ctx.fill();
-    if(enemyImg.complete&&enemyImg.naturalWidth){
+    if(img.complete&&img.naturalWidth){
       ctx.save();
+      // runner/brute are tint+scale variants; the boss has its own art
       if(now<e.slowUntil)ctx.filter="hue-rotate(120deg) saturate(2)";
-      else if(e.kind===3)ctx.filter="saturate(1.8) brightness(1.15)";
-      ctx.drawImage(enemyImg,e.x-ew/2,e.y-eh+12-bob,ew,eh);
+      else if(e.kind===1)ctx.filter="hue-rotate(-35deg) saturate(1.7)";
+      else if(e.kind===2)ctx.filter="brightness(.72) saturate(1.5)";
+      // mirror so the sprite faces its direction of travel
+      ctx.translate(e.x,0);
+      if(e.face!==NATIVE_FACE[e.kind]) ctx.scale(-1,1);
+      ctx.drawImage(img,-ew/2,e.y-eh+12-bob,ew,eh);
       ctx.restore();
     }
     const bw=Math.max(40,ew*.8);
