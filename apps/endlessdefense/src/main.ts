@@ -20,16 +20,17 @@ const cv = $("field") as HTMLCanvasElement, ctx = cv.getContext("2d")!;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const towerImg = new Image(); towerImg.src = "tower.webp";
 const enemyImg = new Image(); enemyImg.src = "enemy.webp";
-const PATH = [[-40,110],[300,110],[300,300],[660,300],[660,130],[1000,130]] as const;
-const PADS = [[150,205],[150,45],[405,205],[405,405],[555,205],[555,405],[765,225],[765,45],[150,405],[855,330],[405,60],[855,60]] as const;
+const W = 960, H = 680;
+const PATH = [[-50,130],[310,130],[310,365],[650,365],[650,150],[1010,150]] as const;
+const PADS = [[150,255],[150,48],[435,240],[435,495],[555,255],[555,495],[775,275],[775,55],[150,495],[885,400],[435,55],[885,275]] as const;
 const KINDS = [
-  { name:"Blaster", cost:40, range:165, dmg:9,  rate:.42, tint:"none",                 splash:0,  slow:0 },
-  { name:"Frost",   cost:60, range:150, dmg:4,  rate:.7,  tint:"hue-rotate(55deg) saturate(1.6)", splash:0, slow:.55 },
-  { name:"Cannon",  cost:90, range:185, dmg:30, rate:1.25,tint:"hue-rotate(-55deg) saturate(1.8)", splash:62, slow:0 },
+  { name:"Blaster", cost:40, range:190, dmg:9,  rate:.42, tint:"none",                 splash:0,  slow:0 },
+  { name:"Frost",   cost:60, range:175, dmg:4,  rate:.7,  tint:"hue-rotate(55deg) saturate(1.6)", splash:0, slow:.55 },
+  { name:"Cannon",  cost:90, range:215, dmg:30, rate:1.25,tint:"hue-rotate(-55deg) saturate(1.8)", splash:70, slow:0 },
 ];
-type Tower = { pad:number; kind:number; level:number; cool:number; angle:number };
-type Enemy = { d:number; hp:number; max:number; speed:number; kind:number; slowUntil:number; x:number; y:number };
-type Shot = { x:number; y:number; tx:number; ty:number; kind:number; life:number };
+type Tower = { pad:number; kind:number; level:number; cool:number; angle:number; recoil:number; flash:number };
+type Enemy = { d:number; hp:number; max:number; speed:number; kind:number; slowUntil:number; x:number; y:number; lane:number };
+type Shot = { x:number; y:number; px:number; py:number; target:Enemy; tx:number; ty:number; kind:number; dmg:number };
 let towers: Tower[] = [], enemies: Enemy[] = [], shots: Shot[] = [];
 let selKind = 0, entered = false, localMode = false;
 let wave = 1, lives = 20, gold = 140, score = 0, difficulty = 1;
@@ -42,11 +43,12 @@ function posAt(d:number){
   for(let i=0;i<PATH.length-1;i++){
     const [x1,y1]=PATH[i]!, [x2,y2]=PATH[i+1]!;
     const len = Math.hypot(x2-x1,y2-y1);
-    if(left<=len) return { x:x1+(x2-x1)*left/len, y:y1+(y2-y1)*left/len };
+    if(left<=len) return { x:x1+(x2-x1)*left/len, y:y1+(y2-y1)*left/len, dx:(x2-x1)/len, dy:(y2-y1)/len };
     left -= len;
   }
-  return { x:1000, y:130 };
+  return { x:1010, y:150, dx:1, dy:0 };
 }
+function place(e:Enemy){ const p=posAt(e.d); e.x=p.x-p.dy*e.lane; e.y=p.y+p.dx*e.lane; }
 const PATH_LEN = (()=>{let s=0;for(let i=0;i<PATH.length-1;i++)s+=Math.hypot(PATH[i+1]![0]-PATH[i]![0],PATH[i+1]![1]-PATH[i]![1]);return s;})();
 
 function hud(){
@@ -75,35 +77,63 @@ function spawn(){
   else if(r<runnerP) kind=1; else if(r<runnerP+bruteP) kind=2;
   const hpBase = 20*Math.pow(1.21,wave-1)*(1+difficulty*.55);
   const mult = [1,.55,3.1,16][kind]!, spd = [46,86,30,24][kind]!*(1+wave*.012)*(1+difficulty*.12);
-  enemies.push({ d:0, hp:hpBase*mult, max:hpBase*mult, speed:spd, kind, slowUntil:0, x:-40, y:110 });
+  const e:Enemy={ d:0, hp:hpBase*mult, max:hpBase*mult, speed:spd, kind, slowUntil:0, x:-50, y:130,
+    lane: kind===3?0:(Math.random()*2-1)*15 };
+  place(e); enemies.push(e);
+  return spd;
 }
 let last = performance.now();
 function step(now:number){
   const dt = Math.min(.05,(now-last)/1000); last = now;
   if(running){
-    if(spawning>0){ spawnTimer-=dt; if(spawnTimer<=0){ spawn(); spawning--; spawnTimer=Math.max(.28,.85-wave*.02-difficulty*.08); } }
+    if(spawning>0){ spawnTimer-=dt; if(spawnTimer<=0){
+      // stagger by speed so each enemy enters ~64px behind the previous
+      const spd=spawn(); spawning--;
+      spawnTimer=Math.min(1.8,Math.max(.72,64/spd));
+    } }
     for(const e of enemies){
       const slowed = now<e.slowUntil;
       e.d += e.speed*(slowed?.45:1)*dt;
-      const p = posAt(e.d); e.x=p.x; e.y=p.y;
     }
+    // separation: nobody piles onto the enemy ahead (slows, corners)
+    const sorted=[...enemies].sort((a,b)=>b.d-a.d);
+    for(let i=1;i<sorted.length;i++){
+      const gap=sorted[i-1]!.kind===3?88:52;
+      if(sorted[i]!.d>sorted[i-1]!.d-gap) sorted[i]!.d=Math.max(0,sorted[i-1]!.d-gap);
+    }
+    for(const e of enemies) place(e);
     for(const t of towers){
-      t.cool-=dt;
+      t.cool-=dt; t.recoil=Math.max(0,t.recoil-dt*6); t.flash=Math.max(0,t.flash-dt*13);
       const [px,py]=PADS[t.pad]!, K=KINDS[t.kind]!;
-      const range=K.range*(1+(t.level-1)*.12);
-      const target=enemies.filter(e=>e.hp>0&&Math.hypot(e.x-px,e.y-py)<=range).sort((a,b)=>b.d-a.d)[0];
-      if(target){
-        t.angle=Math.atan2(target.y-py,target.x-px);
-        if(t.cool<=0){
-          t.cool=K.rate;
-          const dmg=K.dmg*(1+(t.level-1)*.8);
-          shots.push({x:px,y:py-34,tx:target.x,ty:target.y-24,kind:t.kind,life:.12});
-          const hit=(e:Enemy)=>{ e.hp-=dmg; if(K.slow)e.slowUntil=now+1400; };
-          if(K.splash) enemies.filter(e=>Math.hypot(e.x-target.x,e.y-target.y)<=K.splash).forEach(hit);
-          else hit(target);
-        }
+      const pivotY=py-56, range=K.range*(1+(t.level-1)*.12);
+      const target=enemies.filter(e=>e.hp>0&&Math.hypot(e.x-px,e.y-pivotY)<=range).sort((a,b)=>b.d-a.d)[0];
+      const want=target?Math.atan2((target.y-30)-pivotY,target.x-px)
+        :(reduced?-.15:Math.sin(now/1600+t.pad*1.7)*.45-.1);
+      let diff=want-t.angle;
+      while(diff>Math.PI)diff-=Math.PI*2; while(diff<-Math.PI)diff+=Math.PI*2;
+      t.angle+=Math.max(-dt*7,Math.min(dt*7,diff));
+      if(target&&t.cool<=0&&Math.abs(diff)<.35){
+        t.cool=K.rate; t.recoil=1; t.flash=1;
+        const mx=px+Math.cos(t.angle)*74, my=pivotY+Math.sin(t.angle)*74;
+        shots.push({x:mx,y:my,px:mx,py:my,target,tx:target.x,ty:target.y-30,
+          kind:t.kind,dmg:K.dmg*(1+(t.level-1)*.8)});
       }
     }
+    // projectiles fly, then damage lands
+    for(const sh of shots){
+      const K=KINDS[sh.kind]!;
+      if(sh.target.hp>0){ sh.tx=sh.target.x; sh.ty=sh.target.y-30; }
+      sh.px=sh.x; sh.py=sh.y;
+      const dx=sh.tx-sh.x, dy=sh.ty-sh.y, dist=Math.hypot(dx,dy), stepBy=640*dt;
+      if(dist<=Math.max(stepBy,14)){
+        sh.x=sh.tx; sh.y=sh.ty;
+        const hit=(e:Enemy)=>{ e.hp-=sh.dmg; if(K.slow)e.slowUntil=now+1400; };
+        if(K.splash) enemies.filter(e=>e.hp>0&&Math.hypot(e.x-sh.tx,(e.y-30)-sh.ty)<=K.splash).forEach(hit);
+        else if(sh.target.hp>0) hit(sh.target);
+        sh.dmg=-1; // arrived
+      }else{ sh.x+=dx/dist*stepBy; sh.y+=dy/dist*stepBy; }
+    }
+    shots=shots.filter(sh=>sh.dmg>=0);
     const dead=enemies.filter(e=>e.hp<=0); kills+=dead.length;
     const out=enemies.filter(e=>e.hp>0&&e.d>=PATH_LEN);
     leaked+=out.length; if(out.length&&!reduced)shake=7;
@@ -142,64 +172,87 @@ async function refreshRecord(){
 function draw(now:number){
   ctx.save();
   if(shake>0){ ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake); shake*=.82; if(shake<.4)shake=0; }
-  const g=ctx.createLinearGradient(0,0,0,540);
+  const g=ctx.createLinearGradient(0,0,0,H);
   g.addColorStop(0,"#0b1226"); g.addColorStop(.6,"#101c33"); g.addColorStop(1,"#0a0f1e");
-  ctx.fillStyle=g; ctx.fillRect(-12,-12,984,564);
-  for(let i=0;i<90;i++){ ctx.fillStyle=i%6?"#ffffff22":"#7dd3fc44"; ctx.fillRect((i*173)%960,(i*97)%500,2,2); }
+  ctx.fillStyle=g; ctx.fillRect(-12,-12,W+24,H+24);
+  for(let i=0;i<110;i++){ ctx.fillStyle=i%6?"#ffffff22":"#7dd3fc44"; ctx.fillRect((i*173)%W,(i*97)%(H-30),2,2); }
   // path
   ctx.lineCap="round"; ctx.lineJoin="round";
-  ctx.strokeStyle="#1e293b"; ctx.lineWidth=64; path(); ctx.stroke();
-  ctx.strokeStyle="#334155"; ctx.lineWidth=52; path(); ctx.stroke();
+  ctx.strokeStyle="#1e293b"; ctx.lineWidth=76; path(); ctx.stroke();
+  ctx.strokeStyle="#334155"; ctx.lineWidth=62; path(); ctx.stroke();
   ctx.strokeStyle="#f59e0b88"; ctx.lineWidth=3; ctx.setLineDash([16,20]); ctx.lineDashOffset=reduced?0:-now/28; path(); ctx.stroke(); ctx.setLineDash([]);
   ctx.font="900 30px system-ui"; ctx.textAlign="center";
-  ctx.fillText("🏰",930,118);
+  ctx.fillText("🏰",928,140);
   // pads + towers
   PADS.forEach(([x,y],i)=>{
     const t=towers.find(t=>t.pad===i);
     if(!t){
       const pulse=reduced?.6:.45+.35*Math.sin(now/380+i);
       ctx.strokeStyle=`rgba(34,211,238,${pulse})`; ctx.lineWidth=3;
-      ctx.beginPath(); ctx.ellipse(x,y,44,17,0,0,7); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(x,y,52,20,0,0,7); ctx.stroke();
       ctx.fillStyle="#22d3ee22"; ctx.fill();
       ctx.fillStyle="#a5f3fc"; ctx.font="800 22px system-ui"; ctx.fillText("+",x,y+7);
     }else{
       const K=KINDS[t.kind]!;
       ctx.strokeStyle="#ffffff14"; ctx.lineWidth=2;
       ctx.beginPath(); ctx.arc(x,y,K.range*(1+(t.level-1)*.12),0,7); ctx.stroke();
-      ctx.fillStyle="#000a"; ctx.beginPath(); ctx.ellipse(x,y+8,48,14,0,0,7); ctx.fill();
+      ctx.fillStyle="#000a"; ctx.beginPath(); ctx.ellipse(x,y+10,54,15,0,0,7); ctx.fill();
       if(towerImg.complete&&towerImg.naturalWidth){
+        const iw=towerImg.naturalWidth, ih=towerImg.naturalHeight;
+        const w=128+t.level*9, h=w*ih/iw, top=y+16-h, pivotY=y-56;
+        const pivX=iw*.36, pivY=ih*.30, split=ih*.40;
         ctx.save(); ctx.filter=K.tint;
-        const s=104+t.level*10;
-        ctx.drawImage(towerImg,x-s/2,y-s*.82,s,s*towerImg.naturalHeight/towerImg.naturalWidth);
+        // static base (below the turret split)
+        ctx.drawImage(towerImg,0,split,iw,ih-split,x-w/2,top+h*split/ih,w,h*(ih-split)/ih);
+        // turret top rotates to aim, recoils on fire; mirrored when aiming left
+        ctx.save();
+        ctx.translate(x,pivotY); ctx.rotate(t.angle);
+        if(Math.cos(t.angle)<0) ctx.scale(1,-1);
+        ctx.translate(-t.recoil*8,0);
+        ctx.drawImage(towerImg,0,0,iw,split+ih*.06,-w*pivX/iw,-h*pivY/ih,w,h*(split+ih*.06)/ih);
+        ctx.restore();
+        // muzzle flash
+        if(t.flash>0){
+          const mx=x+Math.cos(t.angle)*78, my=pivotY+Math.sin(t.angle)*78;
+          ctx.globalAlpha=t.flash;
+          ctx.fillStyle="#fff7cc"; ctx.beginPath(); ctx.arc(mx,my,13*t.flash+4,0,7); ctx.fill();
+          ctx.strokeStyle=["#fde68a","#67e8f9","#fb923c"][t.kind]!; ctx.lineWidth=4; ctx.lineCap="round";
+          for(let i=0;i<4;i++){ const a=t.angle+(i-1.5)*.5;
+            ctx.beginPath(); ctx.moveTo(mx,my);
+            ctx.lineTo(mx+Math.cos(a)*30*t.flash,my+Math.sin(a)*30*t.flash); ctx.stroke(); }
+          ctx.globalAlpha=1;
+        }
         ctx.restore();
       }
       ctx.fillStyle="#fde68a"; ctx.font="900 17px system-ui";
-      ctx.fillText("★".repeat(t.level),x,y+30);
+      ctx.fillText("★".repeat(t.level),x,y+34);
     }
   });
   // enemies
-  for(const e of enemies){
-    const s=[74,58,104,150][e.kind]!;
-    const bob=reduced?0:Math.abs(Math.sin(now/150+e.d/26))*5;
-    ctx.fillStyle="#000a"; ctx.beginPath(); ctx.ellipse(e.x,e.y+6,s*.36,9,0,0,7); ctx.fill();
+  for(const e of [...enemies].sort((a,b)=>a.y-b.y)){
+    const eh=[80,66,114,152][e.kind]!, ew=eh*enemyImg.naturalWidth/Math.max(1,enemyImg.naturalHeight);
+    const bob=reduced?0:Math.abs(Math.sin(now/170+e.d/30))*4;
+    ctx.fillStyle="#000a"; ctx.beginPath(); ctx.ellipse(e.x,e.y+8,ew*.42,9,0,0,7); ctx.fill();
     if(enemyImg.complete&&enemyImg.naturalWidth){
       ctx.save();
       if(now<e.slowUntil)ctx.filter="hue-rotate(120deg) saturate(2)";
       else if(e.kind===3)ctx.filter="saturate(1.8) brightness(1.15)";
-      ctx.drawImage(enemyImg,e.x-s/2,e.y-s+bob,s,s*enemyImg.naturalHeight/enemyImg.naturalWidth);
+      ctx.drawImage(enemyImg,e.x-ew/2,e.y-eh+12-bob,ew,eh);
       ctx.restore();
     }
-    ctx.fillStyle="#1e293b"; ctx.fillRect(e.x-26,e.y-s-12+bob,52,7);
+    const bw=Math.max(40,ew*.8);
+    ctx.fillStyle="#1e293b"; ctx.fillRect(e.x-bw/2,e.y-eh-2-bob,bw,7);
     ctx.fillStyle=e.hp/e.max>.4?"#4ade80":"#f87171";
-    ctx.fillRect(e.x-26,e.y-s-12+bob,52*Math.max(0,e.hp/e.max),7);
+    ctx.fillRect(e.x-bw/2,e.y-eh-2-bob,bw*Math.max(0,e.hp/e.max),7);
   }
   for(const sh of shots){
-    sh.life-=.016;
-    ctx.strokeStyle=["#fde68a","#67e8f9","#fb923c"][sh.kind]!; ctx.lineWidth=sh.kind===2?6:3; ctx.lineCap="round";
-    ctx.beginPath(); ctx.moveTo(sh.x,sh.y); ctx.lineTo(sh.tx,sh.ty); ctx.stroke();
-    ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(sh.tx,sh.ty,sh.kind===2?13:6,0,7); ctx.fill();
+    const col=["#fde68a","#67e8f9","#fb923c"][sh.kind]!;
+    ctx.strokeStyle=col; ctx.globalAlpha=.55; ctx.lineWidth=sh.kind===2?7:4; ctx.lineCap="round";
+    ctx.beginPath(); ctx.moveTo(sh.px,sh.py); ctx.lineTo(sh.x,sh.y); ctx.stroke();
+    ctx.globalAlpha=1; ctx.fillStyle=col;
+    ctx.beginPath(); ctx.arc(sh.x,sh.y,sh.kind===2?10:6,0,7); ctx.fill();
+    ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(sh.x,sh.y,sh.kind===2?5:3,0,7); ctx.fill();
   }
-  shots=shots.filter(s=>s.life>0);
   ctx.restore();
 }
 function path(){ ctx.beginPath(); PATH.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y)); }
@@ -208,8 +261,8 @@ requestAnimationFrame(step);
 cv.addEventListener("click",async(ev)=>{
   if(!entered){ say("Enter first, then build."); return; }
   const r=cv.getBoundingClientRect();
-  const x=(ev.clientX-r.left)*960/r.width, y=(ev.clientY-r.top)*540/r.height;
-  const pad=PADS.findIndex(([px,py])=>Math.hypot(x-px,y-py)<58);
+  const x=(ev.clientX-r.left)*W/r.width, y=(ev.clientY-r.top)*H/r.height;
+  const pad=PADS.findIndex(([px,py])=>Math.hypot(x-px,y-py)<66);
   if(pad<0) return;
   const t=towers.find(t=>t.pad===pad);
   try{
@@ -221,7 +274,7 @@ cv.addEventListener("click",async(ev)=>{
       const K=KINDS[selKind]!;
       if(gold<K.cost){ say(`${K.name} needs ${K.cost} gold.`); return; }
       if(!localMode){ await trip.build(BigInt(selKind)); await refreshRecord(); } else gold-=K.cost;
-      towers.push({pad,kind:selKind,level:1,cool:0,angle:0});
+      towers.push({pad,kind:selKind,level:1,cool:0,angle:-.15,recoil:0,flash:0});
       say(`${K.name} built.`);
     }
     hud();
@@ -231,7 +284,7 @@ $("waveBtn").addEventListener("click",()=>{
   if($("waveBtn").ariaDisabled==="true"||running) return;
   if(lives<=0){ say("Run over — start a new run."); return; }
   if(towers.length===0){ say("Build at least one tower first."); return; }
-  running=true; kills=0; leaked=0; spawning=waveSize(wave,difficulty); spawnTimer=0;
+  running=true; kills=0; leaked=0; spawning=waveSize(wave,difficulty); spawnTimer=.25;
   $("banner").textContent = wave%5===0 ? `👹 BOSS WAVE ${wave}` : `🌊 WAVE ${wave} — ${spawning} enemies`;
   say("Hold the line. You can build and upgrade mid-wave.");
   refreshButtons();
