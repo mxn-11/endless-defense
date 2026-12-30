@@ -14,7 +14,14 @@ Endless tower defense on [Flyby](https://flyby.network) — waves never stop, th
   wider Cannon splash, bigger glowing sprite per star.
 - Waves are endless: every wave is larger, faster and tougher, with a boss every fifth wave.
   An AI director adapts the composition — leak and runners come, go flawless and brutes come.
-- Score is survival: kills, wave depth and flawless bonuses. Game over when lives run out.
+  Turrets track and recoil toward their target; Frost spreads its slow to
+  unslowed enemies first. Balance is simulation-tuned so the wave-5 boss is
+  the first real threat on Normal/Hard.
+- Score is survival: kills, wave depth and flawless bonuses, shown per run.
+  Game over when lives run out. Refreshing mid-run resumes the run with its
+  towers (the field is kept in your browser; gold/lives/score on the session).
+- If the session can't be reached, the game still runs in a clearly labelled
+  practice mode whose score stays local.
 
 ## How Flyby is used
 
@@ -22,8 +29,12 @@ The field simulates in realtime in the browser, but the run itself lives in a
 Flyby session contract (blocks about every 10 ms on Project Thruput's engine):
 it holds gold, lives and score, validates every build and upgrade spend, and
 settles every wave — bounding the reported kills/leaks to the wave it issued,
-paying gold, taking lives, adding score and issuing the next wave. Committing
-writes the score to Stellar testnet, where a high score is kept.
+paying gold, taking lives, adding score and issuing the next wave. The client
+verifies each spend actually moved the session record before showing a tower,
+so a refused spend never becomes a free tower. Committing writes the score
+to Stellar testnet, where a high score is kept. The field simulation itself
+is client-side, so scores are honor-system within the contract's bounds —
+fine for test money, not a leaderboard to trust with real stakes.
 
 Unaudited prototype, test money only. Built with Flyby by Ash Francis.
 

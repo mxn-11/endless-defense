@@ -1,4 +1,3 @@
-
 import { engineAddress, type Flyby, openFlyby } from "@flyby/sdk";
 import { able, whyNot } from "../../buttons.ts";
 import { GATEWAY } from "../../gateway.ts";
@@ -7,11 +6,30 @@ import { Trip } from "./trip.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
 const say = (t: string) => { $("notice").textContent = t; };
-const contracts = await (await fetch("app.json")).json();
-const flyby = await openFlyby(GATEWAY, { expect: contracts }).catch((e) => void console.warn(e));
-const { owner, player } = await Promise.resolve(contracts.home).then(keysFor).catch((e) => { say(whyNot(e)); throw e; });
-const trip = new Trip(flyby ?? ({ status: contracts, wallet() {} } as unknown as Flyby), contracts, owner, player);
-flyby?.follow({ contracts: [engineAddress(contracts.app)], take() {} });
+
+// Bootstrap must never dead-end the page: if the session config or the
+// browser's stored keys are unavailable, practice mode still works and
+// says so plainly.
+let contracts: any = null, flyby: Flyby | null = null, trip: Trip | null = null;
+let practiceWhy = "";
+try {
+  const r = await fetch("app.json");
+  if (!r.ok) throw new Error(`app.json ${r.status}`);
+  contracts = await r.json();
+} catch (e) { console.warn(e); practiceWhy = "Session config missing — practice mode, score stays local."; }
+if (contracts) {
+  flyby = await openFlyby(GATEWAY, { expect: contracts }).catch((e) => { console.warn(e); return null; });
+  if (flyby) {
+    try {
+      const { owner, player } = keysFor(contracts.home);
+      trip = new Trip(flyby, contracts, owner, player);
+      flyby.follow({ contracts: [engineAddress(contracts.app)], take() {} });
+    } catch (e) {
+      flyby = null;
+      practiceWhy = `${whyNot(e)} Practice mode is available meanwhile.`;
+    }
+  } else practiceWhy = "Can't reach the session — practice mode, score stays local.";
+}
 
 // ---------- Endless tower defense ----------
 // Client simulates the field in realtime; the Flyby session contract
@@ -54,14 +72,26 @@ const LEVEL_W = [137, 154, 174];            // sprite width per level
 const LEVEL_GLOW = ["", "#f59e0b", "#facc15"];
 const dmgOf = (kind:number, level:number) => KINDS[kind]!.dmg * DMG_MULT[level-1]!;
 const rangeOf = (kind:number, level:number) => KINDS[kind]!.range * RANGE_MULT[level-1]!;
-type Tower = { pad:number; kind:number; level:number; cool:number; angle:number; recoil:number; flash:number };
+type Tower = { pad:number; kind:number; level:number; cool:number; angle:number; recoil:number; flash:number; rangeUntil:number };
 type Enemy = { d:number; hp:number; max:number; speed:number; kind:number; slowUntil:number; x:number; y:number; lane:number; face:number };
 type Shot = { x:number; y:number; px:number; py:number; target:Enemy; tx:number; ty:number; kind:number; dmg:number; age:number; splash:number; slowMs:number };
-let towers: Tower[] = [], enemies: Enemy[] = [], shots: Shot[] = [];
+type Fx = { x:number; y:number; r:number; max:number; age:number; ttl:number; color:string };
+let towers: Tower[] = [], enemies: Enemy[] = [], shots: Shot[] = [], effects: Fx[] = [];
 let selKind = 0, entered = false, localMode = false;
+// busy serializes every async action (build, upgrade, settle, enter,
+// commit, home) so a double tap or a tap during settlement can never
+// double-spend, over-level a tower, or start a wave on stale state.
+let busy = true; // until the initial session check finishes
+let lentBlocked = false, canHome = false;
 let wave = 1, lives = 20, gold = 140, score = 0, difficulty = 1;
+// The contract's total never resets (Stellar's never-goes-down rule);
+// the HUD shows this run's score above the total at run start.
+let scoreBase = 0;
 let running = false, spawning = 0, spawnTimer = 0, kills = 0, leaked = 0, lastLeak = 0, lastFlawless = false;
-let shake = 0;
+let shake = 0, hoverPad = -1, lastLeft = -1;
+// Game clock for slows: pauses with the tab instead of expiring in
+// wall-clock time while requestAnimationFrame is suspended.
+let gameNow = 0;
 
 function waveSize(w:number,d:number){ return 6 + w*2 + d*3; }
 function posAt(d:number){
@@ -82,7 +112,39 @@ function place(e:Enemy){
 }
 const PATH_LEN = (()=>{let s=0;for(let i=0;i<PATH.length-1;i++)s+=Math.hypot(PATH[i+1]![0]-PATH[i]![0],PATH[i+1]![1]-PATH[i]![1]);return s;})();
 
+// The contract tracks gold/towers count but not where towers stand,
+// so the field is kept in this browser: a refresh mid-run restores
+// the same towers instead of stranding spent gold with an empty field.
+const SAVE_KEY = contracts ? `endless-defense ${contracts.home}` : "";
+function saveLocal(){
+  if(localMode || !SAVE_KEY) return;
+  try{ localStorage.setItem(SAVE_KEY, JSON.stringify({
+    towers: towers.map(t=>({pad:t.pad,kind:t.kind,level:t.level})),
+    scoreBase, wave, difficulty,
+  })); }catch{ /* storage full/blocked: resume just won't restore */ }
+}
+function loadLocal(): { towers:{pad:number,kind:number,level:number}[], scoreBase:number, wave:number, difficulty:number } | null {
+  if(!SAVE_KEY) return null;
+  try{
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "null");
+    if(!s || !Array.isArray(s.towers)) return null;
+    const seen = new Set<number>();
+    for(const t of s.towers){
+      if(!Number.isInteger(t.pad) || t.pad<0 || t.pad>=PADS.length || seen.has(t.pad)) return null;
+      if(!Number.isInteger(t.kind) || t.kind<0 || t.kind>2) return null;
+      if(!Number.isInteger(t.level) || t.level<1 || t.level>MAX_LEVEL) return null;
+      seen.add(t.pad);
+    }
+    return s;
+  }catch{ return null; }
+}
+function clearSave(){ try{ if(SAVE_KEY) localStorage.removeItem(SAVE_KEY); }catch{ /* ignore */ } }
+
 function hud(){
+  if(!entered){
+    for(const id of ["wave","lives","gold","score"]) $(id).textContent = "–";
+    return;
+  }
   $("wave").textContent = String(wave); $("lives").textContent = String(lives);
   $("gold").textContent = String(gold); $("score").textContent = String(score);
 }
@@ -91,12 +153,23 @@ function enable(ids:string[]){
     able(b, b.classList.contains("kind") || ids.includes(b.id));
 }
 function refreshButtons(){
-  enable(entered ? ["over","waveBtn","commit","home"] : ["over"]);
+  let ids: string[] = [];
+  if(!busy){
+    if(entered) ids = localMode ? ["over","waveBtn"] : ["over","waveBtn","commit","home"];
+    else if(lentBlocked) ids = ["home"];
+    else ids = canHome ? ["over","home"] : ["over"];
+  }
+  enable(ids);
   $("waveBtn").textContent = running ? `🌊 Wave ${wave} running…` : `🌊 Start wave ${wave}`;
+  $("over").textContent = entered ? "↻ Restart run" : "▶ Enter & start run";
+  ($("difficulty") as HTMLSelectElement).disabled = busy || running;
 }
 for(const b of document.querySelectorAll(".kind")) b.addEventListener("click",()=>{
   selKind = Number(b.getAttribute("data-kind"));
   for(const x of document.querySelectorAll(".kind")) x.classList.toggle("on", x===b);
+});
+$("difficulty").addEventListener("change",()=>{
+  if(entered) say("Difficulty applies to the next run — Restart to use it.");
 });
 
 function spawn(){
@@ -106,12 +179,20 @@ function spawn(){
   let kind = 0; // 0 grunt 1 runner 2 brute 3 boss
   if(wave%5===0 && spawning===1) kind=3;
   else if(r<runnerP) kind=1; else if(r<runnerP+bruteP) kind=2;
-  const hpBase = 20*Math.pow(1.21,wave-1)*(1+difficulty*.55);
+  // Tuned by headless simulation of this exact loop (greedy spend,
+  // several seeds): at 20×1.21 every difficulty was flawless to ~wave
+  // 15-20 and gold saturated once towers maxed. 24×1.25 makes the
+  // wave-5 boss the first real threat on Normal/Hard, first leaks
+  // ~wave 5-10 Normal / ~19 Easy, game over ~wave 18-22.
+  const hpBase = 24*Math.pow(1.25,wave-1)*(1+difficulty*.55);
   const mult = [1,.55,3.1,16][kind]!, spd = [46,86,30,24][kind]!*(1+wave*.012)*(1+difficulty*.12);
   const e:Enemy={ d:0, hp:hpBase*mult, max:hpBase*mult, speed:spd, kind, slowUntil:0, x:-50, y:260,
     lane: kind===3?0:(Math.random()*2-1)*15, face:1 };
   place(e); enemies.push(e);
   return spd;
+}
+function fx(x:number,y:number,max:number,color:string,ttl=.45){
+  if(!reduced) effects.push({x,y,r:6,max,age:0,ttl,color});
 }
 let last = performance.now();
 function step(now:number){
@@ -119,28 +200,40 @@ function step(now:number){
   // Flash/recoil always decay, even between waves, so a tower never
   // looks frozen mid-shot once the wave ends.
   for(const t of towers){ t.recoil=Math.max(0,t.recoil-dt*6); t.flash=Math.max(0,t.flash-dt*13); }
+  for(const f of effects){ f.age+=dt; f.r=6+(f.max-6)*Math.min(1,f.age/f.ttl); }
+  effects=effects.filter(f=>f.age<f.ttl);
   if(running){
+    gameNow += dt*1000;
     if(spawning>0){ spawnTimer-=dt; if(spawnTimer<=0){
       // stagger by speed so each enemy enters ~64px behind the previous
       const spd=spawn(); spawning--;
       spawnTimer=Math.min(1.8,Math.max(.72,64/spd));
     } }
-    for(const e of enemies){
-      const slowed = now<e.slowUntil;
-      e.d += e.speed*(slowed?.45:1)*dt;
-    }
-    // separation: nobody piles onto the enemy ahead (slows, corners)
+    // Advance front-first; nobody passes or piles onto the enemy
+    // ahead (slows, corners), and nobody is pushed backwards.
     const sorted=[...enemies].sort((a,b)=>b.d-a.d);
-    for(let i=1;i<sorted.length;i++){
-      const gap=sorted[i-1]!.kind===3?88:52;
-      if(sorted[i]!.d>sorted[i-1]!.d-gap) sorted[i]!.d=Math.max(0,sorted[i-1]!.d-gap);
+    for(let i=0;i<sorted.length;i++){
+      const e=sorted[i]!;
+      const slowed = gameNow<e.slowUntil;
+      let nd = e.d + e.speed*(slowed?.45:1)*dt;
+      if(i>0){
+        const gap=sorted[i-1]!.kind===3?88:52;
+        nd = Math.min(nd, Math.max(e.d, sorted[i-1]!.d-gap));
+      }
+      e.d = nd;
     }
     for(const e of enemies) place(e);
     for(const t of towers){
       t.cool-=dt;
       const [px,py]=PADS[t.pad]!, K=KINDS[t.kind]!;
       const pivotY=py-56, range=rangeOf(t.kind,t.level);
-      const target=enemies.filter(e=>e.hp>0&&Math.hypot(e.x-px,e.y-pivotY)<=range).sort((a,b)=>b.d-a.d)[0];
+      const cand=enemies.filter(e=>e.hp>0&&Math.hypot(e.x-px,e.y-pivotY)<=range);
+      // First (furthest along) — except Frost, which prefers a target
+      // that isn't already slowed so the slow spreads.
+      cand.sort((a,b)=> t.kind===1
+        ? (Number(gameNow<a.slowUntil)-Number(gameNow<b.slowUntil)) || (b.d-a.d)
+        : b.d-a.d);
+      const target=cand[0];
       const want=target?Math.atan2((target.y-30)-pivotY,target.x-px)
         :(reduced?-.15:Math.sin(now/1600+t.pad*1.7)*.45-.1);
       let diff=want-t.angle;
@@ -165,49 +258,79 @@ function step(now:number){
       const dx=sh.tx-sh.x, dy=sh.ty-sh.y, dist=Math.hypot(dx,dy), stepBy=640*dt;
       if(dist<=Math.max(stepBy,14)){
         sh.x=sh.tx; sh.y=sh.ty;
-        const hit=(e:Enemy)=>{ e.hp-=sh.dmg; if(K.slow)e.slowUntil=now+sh.slowMs; };
-        if(sh.splash) enemies.filter(e=>e.hp>0&&Math.hypot(e.x-sh.tx,(e.y-30)-sh.ty)<=sh.splash).forEach(hit);
+        const hit=(e:Enemy)=>{ e.hp-=sh.dmg; if(K.slow)e.slowUntil=gameNow+sh.slowMs; };
+        if(sh.splash){
+          enemies.filter(e=>e.hp>0&&Math.hypot(e.x-sh.tx,(e.y-30)-sh.ty)<=sh.splash).forEach(hit);
+          fx(sh.tx,sh.ty,sh.splash,"#fb923c",.35);
+        }
         else if(sh.target.hp>0) hit(sh.target);
         sh.dmg=-1; // arrived
       }else{ sh.x+=dx/dist*stepBy; sh.y+=dy/dist*stepBy; }
     }
     shots=shots.filter(sh=>sh.dmg>=0);
     const dead=enemies.filter(e=>e.hp<=0); kills+=dead.length;
+    for(const e of dead) fx(e.x,e.y-30,e.kind===3?90:44,e.kind===3?"#f87171":"#fde68a",.5);
     const out=enemies.filter(e=>e.hp>0&&e.d>=PATH_LEN);
-    leaked+=out.length; if(out.length&&!reduced)shake=7;
+    leaked+=out.length;
+    if(out.length){ if(!reduced)shake=7; fx(928,280,64,"#f87171",.6); }
     enemies=enemies.filter(e=>e.hp>0&&e.d<PATH_LEN);
-    if(spawning===0&&enemies.length===0) void settleWave();
+    const left=spawning+enemies.length;
+    if(left!==lastLeft){
+      lastLeft=left;
+      $("banner").textContent = wave%5===0 ? `👹 BOSS WAVE ${wave} — ${left} left` : `🌊 WAVE ${wave} — ${left} left`;
+    }
+    // Settlement waits for any in-flight action (build/commit/home)
+    // so it can never race a spend or a restart.
+    if(spawning===0&&enemies.length===0&&!busy) void settleWave();
   }
   draw(now);
   requestAnimationFrame(step);
 }
 async function settleWave(){
-  running=false; refreshButtons();
+  running=false; busy=true; refreshButtons();
   // Wave over (or game over): nothing stays frozen in the air.
   shots=[]; for(const t of towers){ t.flash=0; t.recoil=0; }
-  lastLeak=leaked; lastFlawless=leaked===0;
+  const prevWave=wave, k=kills, l=leaked;
+  let ok=true;
   try{
     if(localMode){
-      lives=Math.max(0,lives-leaked);
-      gold+=kills*(4+Math.floor(wave/5))+20+wave*2;
-      score+=kills*10*(difficulty+1)+wave*25+(leaked===0?50:0);
+      lives=Math.max(0,lives-l);
+      gold+=k*(4+Math.floor(wave/5))+20+wave*2;
+      score+=k*10*(difficulty+1)+wave*25+(l===0?50:0);
       if(lives>0)wave++;
     }else{
-      await trip.waveClear(BigInt(kills),BigInt(leaked));
-      await refreshRecord();
+      await trip!.waveClear(BigInt(k),BigInt(l));
+      const s:any = await refreshRecord().catch(()=>null);
+      // wave_clear silently no-ops on a finished/unstarted record;
+      // a settled wave always advances the wave or ends the run.
+      if(!s || (wave===prevWave && lives>0)) ok=false;
     }
-  }catch(e){ say(whyNot(e)); }
-  $("banner").textContent = lives<=0 ? `💀 GAME OVER — survived to wave ${wave}, score ${score}`
-    : lastFlawless ? `✨ Wave ${wave-1} flawless! AI director sends brutes…`
-    : lastLeak>0 ? `⚠️ ${lastLeak} leaked — AI director sends runners…` : "";
-  say(lives<=0 ? "Commit your score to Stellar, then start a new run." : "Build or upgrade, then start the next wave. It never ends.");
-  kills=0; leaked=0; hud(); refreshButtons();
+  }catch(e){ ok=false; say(whyNot(e)); }
+  kills=0; leaked=0; lastLeft=-1;
+  if(ok){
+    lastLeak=l; lastFlawless=l===0;
+    $("banner").textContent = lives<=0 ? `💀 GAME OVER — survived to wave ${prevWave}, score ${score}`
+      : lastFlawless ? `✨ Wave ${prevWave} flawless! AI director sends brutes…`
+      : lastLeak>0 ? `⚠️ ${lastLeak} leaked — AI director sends runners…` : "";
+    say(lives<=0 ? (localMode ? "Run over. Restart to play again." : "Commit your score to Stellar, then start a new run.")
+      : "Build or upgrade, then start the next wave. It never ends.");
+    saveLocal();
+  }else{
+    $("banner").textContent = "⚠️ Wave not settled";
+    say("That wave didn't settle on the session, so nothing was paid. Start it again to retry.");
+  }
+  busy=false; hud(); refreshButtons();
 }
-async function refreshRecord(){
-  const s:any = await trip.record(); if(!s) return;
-  score=Number(s.total); wave=Math.max(1,Number(s.wave)); lives=Number(s.lives);
-  gold=Number(s.gold); difficulty=Number(s.difficulty); hud();
+async function refreshRecord(): Promise<any> {
+  if(!trip) return null;
+  const s:any = await trip.record(); if(!s) return null;
+  score=Math.max(0,Number(s.total)-scoreBase);
+  wave=Math.max(1,Number(s.wave)); lives=Number(s.lives);
+  gold=Number(s.gold); difficulty=Number(s.difficulty);
+  ($("difficulty") as HTMLSelectElement).value=String(difficulty);
+  hud();
   if(Number(s.finished)) $("banner").textContent=`💀 GAME OVER — score ${score}`;
+  return s;
 }
 function draw(now:number){
   ctx.save();
@@ -234,8 +357,12 @@ function draw(now:number){
       ctx.fillStyle="#a5f3fc"; ctx.font="800 22px system-ui"; ctx.fillText("+",x,y+7);
     }else{
       const K=KINDS[t.kind]!;
-      ctx.strokeStyle=["#ffffff14","#f59e0b2e","#facc1545"][t.level-1]!; ctx.lineWidth=t.level;
-      ctx.beginPath(); ctx.arc(x,y,rangeOf(t.kind,t.level),0,7); ctx.stroke();
+      // Range ring only for the hovered / just-built tower, so eleven
+      // overlapping circles don't bury the field.
+      if(i===hoverPad || now<t.rangeUntil){
+        ctx.strokeStyle=["#ffffff2e","#f59e0b55","#facc1566"][t.level-1]!; ctx.lineWidth=Math.max(1.5,t.level);
+        ctx.beginPath(); ctx.arc(x,y,rangeOf(t.kind,t.level),0,7); ctx.stroke();
+      }
       if(t.level>1){ // upgrade glow ring under the tower
         ctx.save(); ctx.shadowColor=LEVEL_GLOW[t.level-1]!; ctx.shadowBlur=18*t.level;
         ctx.strokeStyle=LEVEL_GLOW[t.level-1]!; ctx.lineWidth=3;
@@ -288,7 +415,7 @@ function draw(now:number){
     if(img.complete&&img.naturalWidth){
       ctx.save();
       // runner/brute are tint+scale variants; the boss has its own art
-      if(now<e.slowUntil)ctx.filter="hue-rotate(120deg) saturate(2)";
+      if(gameNow<e.slowUntil)ctx.filter="hue-rotate(120deg) saturate(2)";
       else if(e.kind===1)ctx.filter="hue-rotate(-35deg) saturate(1.7)";
       else if(e.kind===2)ctx.filter="brightness(.72) saturate(1.5)";
       // mirror so the sprite faces its direction of travel
@@ -301,6 +428,12 @@ function draw(now:number){
     ctx.fillStyle="#1e293b"; ctx.fillRect(e.x-bw/2,e.y-eh-2-bob,bw,7);
     ctx.fillStyle=e.hp/e.max>.4?"#4ade80":"#f87171";
     ctx.fillRect(e.x-bw/2,e.y-eh-2-bob,bw*Math.max(0,e.hp/e.max),7);
+  }
+  for(const f of effects){
+    ctx.globalAlpha=Math.max(0,1-f.age/f.ttl)*.8;
+    ctx.strokeStyle=f.color; ctx.lineWidth=4;
+    ctx.beginPath(); ctx.arc(f.x,f.y,f.r,0,7); ctx.stroke();
+    ctx.globalAlpha=1;
   }
   for(const sh of shots){
     const col=["#fde68a","#67e8f9","#fb923c"][sh.kind]!;
@@ -315,79 +448,147 @@ function draw(now:number){
 function path(){ ctx.beginPath(); PATH.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y)); }
 requestAnimationFrame(step);
 
-cv.addEventListener("click",async(ev)=>{
-  if(!entered){ say("Enter first, then build."); return; }
+function padAt(ev:PointerEvent|MouseEvent){
   const r=cv.getBoundingClientRect();
   const x=(ev.clientX-r.left)*W/r.width, y=(ev.clientY-r.top)*H/r.height;
-  const pad=PADS.findIndex(([px,py])=>Math.hypot(x-px,y-py)<66);
+  return PADS.findIndex(([px,py])=>Math.hypot(x-px,y-py)<66);
+}
+cv.addEventListener("mousemove",(ev)=>{ hoverPad=padAt(ev); });
+cv.addEventListener("mouseleave",()=>{ hoverPad=-1; });
+cv.addEventListener("click",async(ev)=>{
+  if(busy) return;
+  if(!entered){ say("Enter first, then build."); return; }
+  if(lives<=0){ say("Run over — restart to build again."); return; }
+  const pad=padAt(ev);
   if(pad<0) return;
   const t=towers.find(t=>t.pad===pad);
+  if(t && t.level>=MAX_LEVEL){ say(`${KINDS[t.kind]!.name} is ★★★ max — dmg ${Math.round(dmgOf(t.kind,t.level))}, range ${Math.round(rangeOf(t.kind,t.level))}.`); return; }
+  const cost=t?UPGRADE_COST:KINDS[selKind]!.cost;
+  if(gold<cost){ say(`${t?`Upgrade to ★${t.level+1}`:KINDS[selKind]!.name} needs ${cost} gold.`); return; }
+  busy=true; refreshButtons();
   try{
+    if(!localMode){
+      // The contract's build/upgrade return nothing and silently
+      // refuse a spend they can't take (broke, finished, desync).
+      // Sync first, spend, then verify the record actually moved
+      // before touching the field — never a free tower.
+      const before:any = await refreshRecord();
+      if(gold<cost){ say(`Needs ${cost} gold — you have ${gold}.`); return; }
+      if(t) await trip!.upgrade(); else await trip!.build(BigInt(selKind));
+      const after:any = await refreshRecord();
+      const applied = t
+        ? after && Number(after.gold) <= Number(before?.gold ?? gold+cost)-cost
+        : after && Number(after.towers) > Number(before?.towers ?? 0);
+      if(!applied){ say("The session refused that spend, so nothing changed. Gold shown is the session's."); return; }
+    } else gold-=cost;
     if(t){
-      if(t.level>=MAX_LEVEL){ say(`${KINDS[t.kind]!.name} is ★★★ max — dmg ${Math.round(dmgOf(t.kind,t.level))}, range ${Math.round(rangeOf(t.kind,t.level))}.`); return; }
-      if(gold<UPGRADE_COST){ say(`Upgrade to ★${t.level+1} needs ${UPGRADE_COST} gold.`); return; }
-      if(!localMode){ await trip.upgrade(); await refreshRecord(); } else gold-=UPGRADE_COST;
-      t.level++;
+      t.level++; t.rangeUntil=performance.now()+2500;
       say(`${KINDS[t.kind]!.name} ★${t.level} — dmg ${Math.round(dmgOf(t.kind,t.level))}, range ${Math.round(rangeOf(t.kind,t.level))}${t.level>=MAX_LEVEL?" (max)":""}.`);
     }else{
-      const K=KINDS[selKind]!;
-      if(gold<K.cost){ say(`${K.name} needs ${K.cost} gold.`); return; }
-      if(!localMode){ await trip.build(BigInt(selKind)); await refreshRecord(); } else gold-=K.cost;
-      towers.push({pad,kind:selKind,level:1,cool:0,angle:-.15,recoil:0,flash:0});
-      say(`${K.name} built.`);
+      towers.push({pad,kind:selKind,level:1,cool:0,angle:-.15,recoil:0,flash:0,rangeUntil:performance.now()+2500});
+      say(`${KINDS[selKind]!.name} built.`);
     }
-    hud();
+    saveLocal(); hud();
   }catch(e){ say(whyNot(e)); }
+  finally{ busy=false; refreshButtons(); }
 });
 $("waveBtn").addEventListener("click",()=>{
-  if($("waveBtn").ariaDisabled==="true"||running) return;
+  if(busy||running||$("waveBtn").ariaDisabled==="true") return;
   if(lives<=0){ say("Run over — start a new run."); return; }
-  if(towers.length===0){ say("Build at least one tower first."); return; }
-  running=true; kills=0; leaked=0; spawning=waveSize(wave,difficulty); spawnTimer=.25;
+  if(towers.length===0&&gold>=KINDS[0]!.cost){ say("Build at least one tower first."); return; }
+  running=true; kills=0; leaked=0; enemies=[]; shots=[]; effects=[];
+  spawning=waveSize(wave,difficulty); spawnTimer=.25; lastLeft=-1;
   $("banner").textContent = wave%5===0 ? `👹 BOSS WAVE ${wave}` : `🌊 WAVE ${wave} — ${spawning} enemies`;
-  say("Hold the line. You can build and upgrade mid-wave.");
+  say(towers.length===0 ? "No towers and no gold — leak this wave for its gold, or restart."
+    : "Hold the line. You can build and upgrade mid-wave.");
   refreshButtons();
 });
 $("over").addEventListener("click",async()=>{
-  if($("over").ariaDisabled==="true") return;
+  if(busy||$("over").ariaDisabled==="true") return;
+  if(entered&&(towers.length||wave>1||score>0||running)
+    &&!confirm("Restart? The current run, its towers and uncommitted score are lost.")) return;
   difficulty=Number(($("difficulty") as HTMLSelectElement).value);
-  enable([]); say("Entering. Stellar takes about 10 seconds.");
+  busy=true; running=false; refreshButtons();
+  say(flyby&&trip ? "Entering. Stellar takes about 10 seconds." : "Starting practice run…");
   try{
-    if(flyby){
+    if(flyby&&trip){
       if(!(await trip.resume().catch(console.warn))){ await trip.prepare(); await trip.handOver(); }
       entered=true; localMode=false;
       await trip.start(BigInt(difficulty));
-      await refreshRecord();
+      const s:any = await refreshRecord();
+      scoreBase=Number(s?.total ?? 0); score=0;
     }else{
-      entered=true; localMode=true; wave=1; lives=20; gold=140;
-      say("Session unreachable — practice mode, score stays local.");
+      entered=true; localMode=true; wave=1; lives=20; gold=140; score=0; scoreBase=0;
     }
-    towers=[]; enemies=[]; shots=[]; running=false; hud(); refreshButtons();
-    if(!localMode) say("Run started. Build towers, then start wave 1.");
+    towers=[]; enemies=[]; shots=[]; effects=[];
+    kills=0; leaked=0; lastLeak=0; lastFlawless=false; lastLeft=-1;
+    lentBlocked=false; canHome=!localMode;
+    saveLocal(); hud();
     $("banner").textContent="";
-  }catch(e){ say(whyNot(e)); enable(["over","home"]); }
+    say(localMode ? "Practice mode — score stays local. Build towers, then start wave 1."
+      : "Run started. Build towers, then start wave 1.");
+  }catch(e){
+    say(whyNot(e));
+    if(!entered) canHome=true; // it may be lent already; offer the way home
+  }
+  finally{ busy=false; refreshButtons(); }
 });
 $("commit").addEventListener("click",async()=>{
-  if($("commit").ariaDisabled==="true") return;
+  if(busy||$("commit").ariaDisabled==="true") return;
+  if(localMode||!trip){ say("Practice score stays local — nothing to commit."); return; }
+  busy=true; refreshButtons();
   try{ say("Committing score to Stellar…"); $("there").textContent=String(await trip.commit()); say("Score settled on Stellar testnet."); }
   catch(e){ say(whyNot(e)); }
+  finally{ busy=false; refreshButtons(); }
 });
 $("home").addEventListener("click",async()=>{
-  if($("home").ariaDisabled==="true") return; running=false; shots=[];
-  for(const t of towers){ t.flash=0; t.recoil=0; }
-  try{ say("Bringing it home…"); $("there").textContent=String(await trip.bringHome()); entered=false; trip.delegation=undefined; enable(flyby?["over"]:[]); say("Home on Stellar."); }
-  catch(e){ say(whyNot(e)); }
+  if(busy||$("home").ariaDisabled==="true") return;
+  if(localMode||!trip){ say("Practice run is already home."); return; }
+  busy=true; refreshButtons();
+  try{
+    say("Bringing it home…");
+    $("there").textContent=String(await trip.bringHome());
+    // Only tear the field down once it is actually home; a failed
+    // trip home leaves the wave running where it was.
+    running=false; entered=false; lentBlocked=false; canHome=false;
+    towers=[]; enemies=[]; shots=[]; effects=[]; lastLeft=-1;
+    trip.delegation=undefined; clearSave(); hud();
+    $("banner").textContent="";
+    say("Home on Stellar. Enter to start a new run.");
+  }catch(e){ say(whyNot(e)); }
+  finally{ busy=false; refreshButtons(); }
 });
 
-hud(); enable([]);
+hud(); refreshButtons();
 say("Looking for the session…");
 try{
-  const { away:isLent, asked } = await trip.loan();
-  await trip.there().then(w=>{ $("there").textContent=String(w); },console.warn);
-  if(flyby&&isLent&&!asked&&await trip.resume().catch(console.warn)){
-    entered=true; await refreshRecord(); refreshButtons();
-    say("Run resumed on the session. Build, then start the wave.");
-  }else if(isLent){ say("The session doesn't have your run ready. Bring it home first."); enable(["home"]); }
-  else if(flyby){ say("Pick difficulty, then enter and start the run."); enable(["over"]); }
-  else { say("Can't reach the session — practice mode available."); enable(["over"]); }
-}catch(e){ say(whyNot(e)); enable(["home"]); }
+  if(!flyby||!trip){
+    say(practiceWhy || "Can't reach the session — practice mode available.");
+  }else{
+    const { away:isLent, asked } = await trip.loan();
+    await trip.there().then(w=>{ $("there").textContent=String(w); },console.warn);
+    if(isLent&&!asked&&await trip.resume().catch(console.warn)){
+      entered=true; localMode=false; canHome=true;
+      const s:any = await refreshRecord();
+      // Restore this browser's field if it matches the session record.
+      const saved=loadLocal();
+      let restored=false;
+      if(s&&saved&&saved.difficulty===difficulty&&saved.towers.length===Number(s.towers)
+        &&(saved.wave===wave||saved.wave===wave-1)){
+        towers=saved.towers.map(t=>({...t,cool:0,angle:-.15,recoil:0,flash:0,rangeUntil:0}));
+        scoreBase=saved.scoreBase||0;
+        score=Math.max(0,Number(s.total)-scoreBase); hud();
+        restored=towers.length>0;
+      }
+      if(lives<=0) say("That run is over. Commit your score, or restart.");
+      else if(restored) say("Run resumed with your towers. Start the wave when ready.");
+      else if(Number(s?.towers??0)>0&&gold<KINDS[0]!.cost)
+        say("Run resumed, but its towers were built in another browser and gold is short. Leak a wave for gold, or restart.");
+      else say("Run resumed on the session. Build, then start the wave.");
+    }else if(isLent){
+      lentBlocked=true; canHome=true;
+      say("The session doesn't have your run ready. Bring it home first.");
+    }else say("Pick difficulty, then enter and start the run.");
+  }
+}catch(e){ say(whyNot(e)); lentBlocked=true; canHome=true; }
+finally{ busy=false; refreshButtons(); }

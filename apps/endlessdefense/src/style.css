@@ -7,7 +7,8 @@ h1{margin:.2rem 0;font-size:clamp(1.5rem,6vw,2.4rem)}
 .hud div{background:#0f172a;border:1px solid #1e293b;border-radius:.7rem;padding:.45rem .3rem;text-align:center;min-width:0}
 .hud span{display:block;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8}
 .hud strong{font-size:clamp(.95rem,4vw,1.3rem);color:#fde68a;overflow-wrap:anywhere}
-canvas{width:100%;height:auto;display:block;border-radius:1rem;border:1px solid #1e293b;background:#0b1220;touch-action:manipulation}
+canvas{width:100%;height:auto;display:block;border-radius:1rem;border:1px solid #1e293b;background:#0b1220;touch-action:manipulation;cursor:pointer}
+select:disabled{opacity:.5}
 #banner{min-height:1.6em;text-align:center;font-weight:900;font-size:clamp(1.05rem,5vw,1.6rem);color:#fbbf24;margin:.45rem 0 0}
 #notice{text-align:center;color:#cbd5e1;min-height:1.4em;margin:.25rem 0 .7rem}
 .controls{display:grid;gap:.6rem}
