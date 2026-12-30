@@ -36,9 +36,21 @@ const KINDS = [
   { name:"Frost",   cost:60, range:175, dmg:4,  rate:.7,  tint:"hue-rotate(55deg) saturate(1.6)", splash:0, slow:.55 },
   { name:"Cannon",  cost:90, range:215, dmg:30, rate:1.25,tint:"hue-rotate(-55deg) saturate(1.8)", splash:70, slow:0 },
 ];
+// Upgrade stats by star level (1-3, hard cap). Damage and range
+// already scaled before; fire rate, slow and splash now scale too.
+// Cost stays the contract's flat 60 gold per upgrade.
+const MAX_LEVEL = 3, UPGRADE_COST = 60;
+const DMG_MULT = [1, 1.8, 2.6], RANGE_MULT = [1, 1.12, 1.24];
+const RATE_MULT = [1, .92, .85];            // cooldown multiplier (lower = faster)
+const SLOW_MS = [1400, 1750, 2100];         // Frost slow duration
+const SPLASH_MULT = [1, 1.2, 1.4];          // Cannon splash radius
+const LEVEL_W = [137, 154, 174];            // sprite width per level
+const LEVEL_GLOW = ["", "#f59e0b", "#facc15"];
+const dmgOf = (kind:number, level:number) => KINDS[kind]!.dmg * DMG_MULT[level-1]!;
+const rangeOf = (kind:number, level:number) => KINDS[kind]!.range * RANGE_MULT[level-1]!;
 type Tower = { pad:number; kind:number; level:number; cool:number; angle:number; recoil:number; flash:number };
 type Enemy = { d:number; hp:number; max:number; speed:number; kind:number; slowUntil:number; x:number; y:number; lane:number; face:number };
-type Shot = { x:number; y:number; px:number; py:number; target:Enemy; tx:number; ty:number; kind:number; dmg:number; age:number };
+type Shot = { x:number; y:number; px:number; py:number; target:Enemy; tx:number; ty:number; kind:number; dmg:number; age:number; splash:number; slowMs:number };
 let towers: Tower[] = [], enemies: Enemy[] = [], shots: Shot[] = [];
 let selKind = 0, entered = false, localMode = false;
 let wave = 1, lives = 20, gold = 140, score = 0, difficulty = 1;
@@ -121,7 +133,7 @@ function step(now:number){
     for(const t of towers){
       t.cool-=dt;
       const [px,py]=PADS[t.pad]!, K=KINDS[t.kind]!;
-      const pivotY=py-56, range=K.range*(1+(t.level-1)*.12);
+      const pivotY=py-56, range=rangeOf(t.kind,t.level);
       const target=enemies.filter(e=>e.hp>0&&Math.hypot(e.x-px,e.y-pivotY)<=range).sort((a,b)=>b.d-a.d)[0];
       const want=target?Math.atan2((target.y-30)-pivotY,target.x-px)
         :(reduced?-.15:Math.sin(now/1600+t.pad*1.7)*.45-.1);
@@ -129,10 +141,11 @@ function step(now:number){
       while(diff>Math.PI)diff-=Math.PI*2; while(diff<-Math.PI)diff+=Math.PI*2;
       t.angle+=Math.max(-dt*7,Math.min(dt*7,diff));
       if(target&&t.cool<=0&&Math.abs(diff)<.35){
-        t.cool=K.rate; t.recoil=1; t.flash=1;
+        t.cool=K.rate*RATE_MULT[t.level-1]!; t.recoil=1; t.flash=1;
         const mx=px+Math.cos(t.angle)*74, my=pivotY+Math.sin(t.angle)*74;
         shots.push({x:mx,y:my,px:mx,py:my,target,tx:target.x,ty:target.y-30,
-          kind:t.kind,dmg:K.dmg*(1+(t.level-1)*.8),age:0});
+          kind:t.kind,dmg:dmgOf(t.kind,t.level),age:0,
+          splash:K.splash*SPLASH_MULT[t.level-1]!,slowMs:SLOW_MS[t.level-1]!});
       }
     }
     // projectiles fly, then damage lands; a shot whose target died or
@@ -146,8 +159,8 @@ function step(now:number){
       const dx=sh.tx-sh.x, dy=sh.ty-sh.y, dist=Math.hypot(dx,dy), stepBy=640*dt;
       if(dist<=Math.max(stepBy,14)){
         sh.x=sh.tx; sh.y=sh.ty;
-        const hit=(e:Enemy)=>{ e.hp-=sh.dmg; if(K.slow)e.slowUntil=now+1400; };
-        if(K.splash) enemies.filter(e=>e.hp>0&&Math.hypot(e.x-sh.tx,(e.y-30)-sh.ty)<=K.splash).forEach(hit);
+        const hit=(e:Enemy)=>{ e.hp-=sh.dmg; if(K.slow)e.slowUntil=now+sh.slowMs; };
+        if(sh.splash) enemies.filter(e=>e.hp>0&&Math.hypot(e.x-sh.tx,(e.y-30)-sh.ty)<=sh.splash).forEach(hit);
         else if(sh.target.hp>0) hit(sh.target);
         sh.dmg=-1; // arrived
       }else{ sh.x+=dx/dist*stepBy; sh.y+=dy/dist*stepBy; }
@@ -215,14 +228,20 @@ function draw(now:number){
       ctx.fillStyle="#a5f3fc"; ctx.font="800 22px system-ui"; ctx.fillText("+",x,y+7);
     }else{
       const K=KINDS[t.kind]!;
-      ctx.strokeStyle="#ffffff14"; ctx.lineWidth=2;
-      ctx.beginPath(); ctx.arc(x,y,K.range*(1+(t.level-1)*.12),0,7); ctx.stroke();
+      ctx.strokeStyle=["#ffffff14","#f59e0b2e","#facc1545"][t.level-1]!; ctx.lineWidth=t.level;
+      ctx.beginPath(); ctx.arc(x,y,rangeOf(t.kind,t.level),0,7); ctx.stroke();
+      if(t.level>1){ // upgrade glow ring under the tower
+        ctx.save(); ctx.shadowColor=LEVEL_GLOW[t.level-1]!; ctx.shadowBlur=18*t.level;
+        ctx.strokeStyle=LEVEL_GLOW[t.level-1]!; ctx.lineWidth=3;
+        ctx.beginPath(); ctx.ellipse(x,y+12,58+t.level*6,17+t.level*2,0,0,7); ctx.stroke();
+        ctx.restore();
+      }
       ctx.fillStyle="#000a"; ctx.beginPath(); ctx.ellipse(x,y+10,54,15,0,0,7); ctx.fill();
       if(towerImg.complete&&towerImg.naturalWidth){
         const iw=towerImg.naturalWidth, ih=towerImg.naturalHeight;
-        const w=128+t.level*9, h=w*ih/iw, top=y+16-h, pivotY=y-56;
+        const w=LEVEL_W[t.level-1]!, h=w*ih/iw, top=y+16-h, pivotY=y-56;
         const pivX=iw*.36, pivY=ih*.30, split=ih*.40;
-        ctx.save(); ctx.filter=K.tint;
+        ctx.save(); ctx.filter=(K.tint==="none"?"":K.tint+" ")+["","brightness(1.12) saturate(1.25)","brightness(1.25) saturate(1.5)"][t.level-1]!;
         // static base (below the turret split)
         ctx.drawImage(towerImg,0,split,iw,ih-split,x-w/2,top+h*split/ih,w,h*(ih-split)/ih);
         // turret top rotates to aim, recoils on fire; mirrored when aiming left
@@ -245,8 +264,13 @@ function draw(now:number){
         }
         ctx.restore();
       }
-      ctx.fillStyle="#fde68a"; ctx.font="900 17px system-ui";
-      ctx.fillText("★".repeat(t.level),x,y+34);
+      ctx.fillStyle="#0b1226cc";
+      ctx.beginPath(); ctx.roundRect(x-34,y+20,68,24,12); ctx.fill();
+      ctx.font="900 18px system-ui";
+      for(let i=0;i<MAX_LEVEL;i++){
+        ctx.fillStyle=i<t.level?(t.level===MAX_LEVEL?"#facc15":"#fde68a"):"#475569";
+        ctx.fillText(i<t.level?"★":"☆",x+(i-1)*21,y+38);
+      }
     }
   });
   // enemies
@@ -294,9 +318,11 @@ cv.addEventListener("click",async(ev)=>{
   const t=towers.find(t=>t.pad===pad);
   try{
     if(t){
-      if(gold<60){ say("Upgrade needs 60 gold."); return; }
-      if(!localMode){ await trip.upgrade(); await refreshRecord(); } else gold-=60;
-      t.level++; say(`${KINDS[t.kind]!.name} upgraded to ★${t.level}.`);
+      if(t.level>=MAX_LEVEL){ say(`${KINDS[t.kind]!.name} is ★★★ max — dmg ${Math.round(dmgOf(t.kind,t.level))}, range ${Math.round(rangeOf(t.kind,t.level))}.`); return; }
+      if(gold<UPGRADE_COST){ say(`Upgrade to ★${t.level+1} needs ${UPGRADE_COST} gold.`); return; }
+      if(!localMode){ await trip.upgrade(); await refreshRecord(); } else gold-=UPGRADE_COST;
+      t.level++;
+      say(`${KINDS[t.kind]!.name} ★${t.level} — dmg ${Math.round(dmgOf(t.kind,t.level))}, range ${Math.round(rangeOf(t.kind,t.level))}${t.level>=MAX_LEVEL?" (max)":""}.`);
     }else{
       const K=KINDS[selKind]!;
       if(gold<K.cost){ say(`${K.name} needs ${K.cost} gold.`); return; }
