@@ -38,7 +38,7 @@ const KINDS = [
 ];
 type Tower = { pad:number; kind:number; level:number; cool:number; angle:number; recoil:number; flash:number };
 type Enemy = { d:number; hp:number; max:number; speed:number; kind:number; slowUntil:number; x:number; y:number; lane:number; face:number };
-type Shot = { x:number; y:number; px:number; py:number; target:Enemy; tx:number; ty:number; kind:number; dmg:number };
+type Shot = { x:number; y:number; px:number; py:number; target:Enemy; tx:number; ty:number; kind:number; dmg:number; age:number };
 let towers: Tower[] = [], enemies: Enemy[] = [], shots: Shot[] = [];
 let selKind = 0, entered = false, localMode = false;
 let wave = 1, lives = 20, gold = 140, score = 0, difficulty = 1;
@@ -98,6 +98,9 @@ function spawn(){
 let last = performance.now();
 function step(now:number){
   const dt = Math.min(.05,(now-last)/1000); last = now;
+  // Flash/recoil always decay, even between waves, so a tower never
+  // looks frozen mid-shot once the wave ends.
+  for(const t of towers){ t.recoil=Math.max(0,t.recoil-dt*6); t.flash=Math.max(0,t.flash-dt*13); }
   if(running){
     if(spawning>0){ spawnTimer-=dt; if(spawnTimer<=0){
       // stagger by speed so each enemy enters ~64px behind the previous
@@ -116,7 +119,7 @@ function step(now:number){
     }
     for(const e of enemies) place(e);
     for(const t of towers){
-      t.cool-=dt; t.recoil=Math.max(0,t.recoil-dt*6); t.flash=Math.max(0,t.flash-dt*13);
+      t.cool-=dt;
       const [px,py]=PADS[t.pad]!, K=KINDS[t.kind]!;
       const pivotY=py-56, range=K.range*(1+(t.level-1)*.12);
       const target=enemies.filter(e=>e.hp>0&&Math.hypot(e.x-px,e.y-pivotY)<=range).sort((a,b)=>b.d-a.d)[0];
@@ -129,13 +132,16 @@ function step(now:number){
         t.cool=K.rate; t.recoil=1; t.flash=1;
         const mx=px+Math.cos(t.angle)*74, my=pivotY+Math.sin(t.angle)*74;
         shots.push({x:mx,y:my,px:mx,py:my,target,tx:target.x,ty:target.y-30,
-          kind:t.kind,dmg:K.dmg*(1+(t.level-1)*.8)});
+          kind:t.kind,dmg:K.dmg*(1+(t.level-1)*.8),age:0});
       }
     }
-    // projectiles fly, then damage lands
+    // projectiles fly, then damage lands; a shot whose target died or
+    // leaked mid-flight keeps going to the last point, then vanishes
+    // (age cap guarantees nothing can hang in the air)
     for(const sh of shots){
       const K=KINDS[sh.kind]!;
-      if(sh.target.hp>0){ sh.tx=sh.target.x; sh.ty=sh.target.y-30; }
+      sh.age+=dt; if(sh.age>2.5){ sh.dmg=-1; continue; }
+      if(sh.target.hp>0&&sh.target.d<PATH_LEN){ sh.tx=sh.target.x; sh.ty=sh.target.y-30; }
       sh.px=sh.x; sh.py=sh.y;
       const dx=sh.tx-sh.x, dy=sh.ty-sh.y, dist=Math.hypot(dx,dy), stepBy=640*dt;
       if(dist<=Math.max(stepBy,14)){
@@ -158,6 +164,8 @@ function step(now:number){
 }
 async function settleWave(){
   running=false; refreshButtons();
+  // Wave over (or game over): nothing stays frozen in the air.
+  shots=[]; for(const t of towers){ t.flash=0; t.recoil=0; }
   lastLeak=leaked; lastFlawless=leaked===0;
   try{
     if(localMode){
@@ -322,7 +330,7 @@ $("over").addEventListener("click",async()=>{
       entered=true; localMode=true; wave=1; lives=20; gold=140;
       say("Session unreachable — practice mode, score stays local.");
     }
-    towers=[]; enemies=[]; running=false; hud(); refreshButtons();
+    towers=[]; enemies=[]; shots=[]; running=false; hud(); refreshButtons();
     if(!localMode) say("Run started. Build towers, then start wave 1.");
     $("banner").textContent="";
   }catch(e){ say(whyNot(e)); enable(["over","home"]); }
@@ -333,7 +341,8 @@ $("commit").addEventListener("click",async()=>{
   catch(e){ say(whyNot(e)); }
 });
 $("home").addEventListener("click",async()=>{
-  if($("home").ariaDisabled==="true") return; running=false;
+  if($("home").ariaDisabled==="true") return; running=false; shots=[];
+  for(const t of towers){ t.flash=0; t.recoil=0; }
   try{ say("Bringing it home…"); $("there").textContent=String(await trip.bringHome()); entered=false; trip.delegation=undefined; enable(flyby?["over"]:[]); say("Home on Stellar."); }
   catch(e){ say(whyNot(e)); }
 });
