@@ -20,9 +20,13 @@ const cv = $("field") as HTMLCanvasElement, ctx = cv.getContext("2d")!;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const towerImg = new Image(); towerImg.src = "tower.webp";
 const enemyImg = new Image(); enemyImg.src = "enemy.webp";
-const W = 960, H = 680;
-const PATH = [[-50,130],[310,130],[310,365],[650,365],[650,150],[1010,150]] as const;
-const PADS = [[150,255],[150,48],[435,240],[435,495],[555,255],[555,495],[775,275],[775,55],[150,495],[885,400],[435,55],[885,275]] as const;
+// H carries 130px of headroom above the top pads so a tower sprite
+// (idle top ≈ pad-93, turret aiming straight up ≈ pad-169 at max level)
+// never clips the canvas top; right pads sit at x=840 so the barrel
+// (extent ≈113) stays inside W when aiming right.
+const W = 960, H = 810;
+const PATH = [[-50,260],[310,260],[310,495],[650,495],[650,280],[1010,280]] as const;
+const PADS = [[150,385],[150,178],[435,370],[435,625],[555,385],[555,625],[775,405],[775,185],[150,625],[840,530],[435,185],[840,405]] as const;
 const KINDS = [
   { name:"Blaster", cost:40, range:190, dmg:9,  rate:.42, tint:"none",                 splash:0,  slow:0 },
   { name:"Frost",   cost:60, range:175, dmg:4,  rate:.7,  tint:"hue-rotate(55deg) saturate(1.6)", splash:0, slow:.55 },
@@ -46,7 +50,7 @@ function posAt(d:number){
     if(left<=len) return { x:x1+(x2-x1)*left/len, y:y1+(y2-y1)*left/len, dx:(x2-x1)/len, dy:(y2-y1)/len };
     left -= len;
   }
-  return { x:1010, y:150, dx:1, dy:0 };
+  return { x:1010, y:280, dx:1, dy:0 };
 }
 function place(e:Enemy){ const p=posAt(e.d); e.x=p.x-p.dy*e.lane; e.y=p.y+p.dx*e.lane; }
 const PATH_LEN = (()=>{let s=0;for(let i=0;i<PATH.length-1;i++)s+=Math.hypot(PATH[i+1]![0]-PATH[i]![0],PATH[i+1]![1]-PATH[i]![1]);return s;})();
@@ -77,7 +81,7 @@ function spawn(){
   else if(r<runnerP) kind=1; else if(r<runnerP+bruteP) kind=2;
   const hpBase = 20*Math.pow(1.21,wave-1)*(1+difficulty*.55);
   const mult = [1,.55,3.1,16][kind]!, spd = [46,86,30,24][kind]!*(1+wave*.012)*(1+difficulty*.12);
-  const e:Enemy={ d:0, hp:hpBase*mult, max:hpBase*mult, speed:spd, kind, slowUntil:0, x:-50, y:130,
+  const e:Enemy={ d:0, hp:hpBase*mult, max:hpBase*mult, speed:spd, kind, slowUntil:0, x:-50, y:260,
     lane: kind===3?0:(Math.random()*2-1)*15 };
   place(e); enemies.push(e);
   return spd;
@@ -182,7 +186,7 @@ function draw(now:number){
   ctx.strokeStyle="#334155"; ctx.lineWidth=62; path(); ctx.stroke();
   ctx.strokeStyle="#f59e0b88"; ctx.lineWidth=3; ctx.setLineDash([16,20]); ctx.lineDashOffset=reduced?0:-now/28; path(); ctx.stroke(); ctx.setLineDash([]);
   ctx.font="900 30px system-ui"; ctx.textAlign="center";
-  ctx.fillText("🏰",928,140);
+  ctx.fillText("🏰",928,270);
   // pads + towers
   PADS.forEach(([x,y],i)=>{
     const t=towers.find(t=>t.pad===i);
