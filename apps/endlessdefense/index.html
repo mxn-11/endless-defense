@@ -5,47 +5,63 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Endless Defense — tower defense on Flyby</title>
     <meta name="description" content="Endless tower defense on Flyby: waves never stop, the session contract settles every wave and score settles on Stellar testnet." />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z'/><path d='M9 12l2 2 4-4'/></svg>" />
     <link rel="preload" as="image" href="tower.webp" />
     <link rel="preload" as="image" href="enemy.webp" />
     <link rel="preload" as="image" href="boss.webp" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <!-- One icon set, one style: 24px stroke icons, currentColor. -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+        <symbol id="i-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></symbol>
+        <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12M12 2l-2.5 2.5M12 2l2.5 2.5M12 22l-2.5-2.5M12 22l2.5-2.5"/></symbol>
+        <symbol id="i-bomb" viewBox="0 0 24 24"><circle cx="10" cy="14" r="6.5"/><path d="M14.5 9.5L18 6M15.5 3.5h5v5M18 6l2.5-2.5"/></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+        <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4.5h-4.5"/></symbol>
+        <symbol id="i-waves" viewBox="0 0 24 24"><path d="M2 8.5c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 15.5c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/></symbol>
+        <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></symbol>
+        <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6.5 9.5V20h11V9.5"/></symbol>
+      </defs>
+    </svg>
     <main>
       <header>
-        <h1>🛡️ Endless Defense</h1>
+        <h1><svg class="ic logo" aria-hidden="true"><use href="#i-shield"/></svg>Endless Defense</h1>
         <p class="tag">endless tower defense on Flyby · waves never stop · unaudited testnet, test money</p>
       </header>
-      <section class="hud" aria-label="Run status">
-        <div><span>Wave</span><strong id="wave">–</strong></div>
-        <div><span>Lives</span><strong id="lives">–</strong></div>
-        <div><span>Gold</span><strong id="gold">–</strong></div>
-        <div><span>Score</span><strong id="score">–</strong></div>
-        <div><span>On Stellar</span><strong id="there">0</strong></div>
+      <section class="stage">
+        <section class="hud" aria-label="Run status">
+          <div><span>Wave</span><strong id="wave">–</strong></div>
+          <div><span>Lives</span><strong id="lives">–</strong></div>
+          <div><span>Gold</span><strong id="gold">–</strong></div>
+          <div><span>Score</span><strong id="score">–</strong></div>
+          <div><span>On Stellar</span><strong id="there">0</strong></div>
+        </section>
+        <canvas id="field" width="960" height="810" aria-label="Tower defense field"></canvas>
+        <p id="banner" role="status"></p>
+        <p id="notice" role="status">Looking for the session…</p>
       </section>
-      <canvas id="field" width="960" height="810" aria-label="Tower defense field"></canvas>
-      <p id="banner" role="status"></p>
-      <p id="notice" role="status">Looking for the session…</p>
       <section class="controls">
         <label>Difficulty
           <select id="difficulty">
-            <option value="0">🌱 Easy</option>
-            <option value="1" selected>⚔️ Normal</option>
-            <option value="2">💀 Hard</option>
+            <option value="0">Easy</option>
+            <option value="1" selected>Normal</option>
+            <option value="2">Hard</option>
           </select>
         </label>
         <div class="towers" role="group" aria-label="Tower type">
-          <button data-kind="0" class="kind on">🔫 Blaster · 40</button>
-          <button data-kind="1" class="kind">❄️ Frost · 60</button>
-          <button data-kind="2" class="kind">💥 Cannon · 90</button>
+          <button data-kind="0" class="kind on"><svg class="ic" aria-hidden="true"><use href="#i-crosshair"/></svg>Blaster<span class="cost">40</span></button>
+          <button data-kind="1" class="kind"><svg class="ic" aria-hidden="true"><use href="#i-snow"/></svg>Frost<span class="cost">60</span></button>
+          <button data-kind="2" class="kind"><svg class="ic" aria-hidden="true"><use href="#i-bomb"/></svg>Cannon<span class="cost">90</span></button>
         </div>
         <p class="hint">Tap a glowing pad to build. Tap a tower to upgrade it for 60 gold, up to ★★★ — each star raises damage, range and fire rate. The AI director adapts each wave to your defense.</p>
         <div class="row">
-          <button id="over">▶ Enter &amp; start run</button>
-          <button id="waveBtn">🌊 Start wave</button>
-          <button id="commit">💾 Commit score</button>
-          <button id="home">🏠 Bring home</button>
+          <button id="over"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Enter &amp; start run</button>
+          <button id="waveBtn"><svg class="ic" aria-hidden="true"><use href="#i-waves"/></svg>Start wave</button>
+          <button id="commit"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg>Commit score</button>
+          <button id="home"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg>Bring home</button>
         </div>
       </section>
       <footer>Every wave is settled by the Flyby session contract in realtime; score commits to Stellar testnet. Built with Flyby by Ash Francis. Unaudited prototype — test money only.</footer>

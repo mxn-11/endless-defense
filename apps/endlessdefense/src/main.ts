@@ -152,6 +152,7 @@ function enable(ids:string[]){
   for(const b of document.querySelectorAll("button"))
     able(b, b.classList.contains("kind") || ids.includes(b.id));
 }
+const ic=(n:string)=>`<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 function refreshButtons(){
   let ids: string[] = [];
   if(!busy){
@@ -160,8 +161,8 @@ function refreshButtons(){
     else ids = canHome ? ["over","home"] : ["over"];
   }
   enable(ids);
-  $("waveBtn").textContent = running ? `🌊 Wave ${wave} running…` : `🌊 Start wave ${wave}`;
-  $("over").textContent = entered ? "↻ Restart run" : "▶ Enter & start run";
+  $("waveBtn").innerHTML = ic("waves") + (running ? `Wave ${wave} running…` : `Start wave ${wave}`);
+  $("over").innerHTML = entered ? ic("rotate")+"Restart run" : ic("play")+"Enter & start run";
   ($("difficulty") as HTMLSelectElement).disabled = busy || running;
 }
 for(const b of document.querySelectorAll(".kind")) b.addEventListener("click",()=>{
@@ -277,7 +278,7 @@ function step(now:number){
     const left=spawning+enemies.length;
     if(left!==lastLeft){
       lastLeft=left;
-      $("banner").textContent = wave%5===0 ? `👹 BOSS WAVE ${wave} — ${left} left` : `🌊 WAVE ${wave} — ${left} left`;
+      $("banner").textContent = wave%5===0 ? `BOSS WAVE ${wave} — ${left} left` : `WAVE ${wave} — ${left} left`;
     }
     // Settlement waits for any in-flight action (build/commit/home)
     // so it can never race a spend or a restart.
@@ -309,14 +310,14 @@ async function settleWave(){
   kills=0; leaked=0; lastLeft=-1;
   if(ok){
     lastLeak=l; lastFlawless=l===0;
-    $("banner").textContent = lives<=0 ? `💀 GAME OVER — survived to wave ${prevWave}, score ${score}`
-      : lastFlawless ? `✨ Wave ${prevWave} flawless! AI director sends brutes…`
-      : lastLeak>0 ? `⚠️ ${lastLeak} leaked — AI director sends runners…` : "";
+    $("banner").textContent = lives<=0 ? `GAME OVER — survived to wave ${prevWave}, score ${score}`
+      : lastFlawless ? `Wave ${prevWave} flawless! AI director sends brutes…`
+      : lastLeak>0 ? `${lastLeak} leaked — AI director sends runners…` : "";
     say(lives<=0 ? (localMode ? "Run over. Restart to play again." : "Commit your score to Stellar, then start a new run.")
       : "Build or upgrade, then start the next wave. It never ends.");
     saveLocal();
   }else{
-    $("banner").textContent = "⚠️ Wave not settled";
+    $("banner").textContent = "Wave not settled";
     say("That wave didn't settle on the session, so nothing was paid. Start it again to retry.");
   }
   busy=false; hud(); refreshButtons();
@@ -329,7 +330,7 @@ async function refreshRecord(): Promise<any> {
   gold=Number(s.gold); difficulty=Number(s.difficulty);
   ($("difficulty") as HTMLSelectElement).value=String(difficulty);
   hud();
-  if(Number(s.finished)) $("banner").textContent=`💀 GAME OVER — score ${score}`;
+  if(Number(s.finished)) $("banner").textContent=`GAME OVER — score ${score}`;
   return s;
 }
 function draw(now:number){
@@ -344,8 +345,15 @@ function draw(now:number){
   ctx.strokeStyle="#1e293b"; ctx.lineWidth=76; path(); ctx.stroke();
   ctx.strokeStyle="#334155"; ctx.lineWidth=62; path(); ctx.stroke();
   ctx.strokeStyle="#f59e0b88"; ctx.lineWidth=3; ctx.setLineDash([16,20]); ctx.lineDashOffset=reduced?0:-now/28; path(); ctx.stroke(); ctx.setLineDash([]);
-  ctx.font="900 30px system-ui"; ctx.textAlign="center";
-  ctx.fillText("🏰",928,270);
+  // The keep at the path's end, drawn — no emoji on the field.
+  ctx.fillStyle="#334155"; ctx.fillRect(908,246,40,34);
+  ctx.fillRect(904,234,12,46); ctx.fillRect(940,234,12,46);
+  ctx.fillStyle="#475569"; ctx.fillRect(904,228,12,8); ctx.fillRect(940,228,12,8);
+  ctx.fillStyle="#0b1220"; ctx.fillRect(922,260,12,20);
+  ctx.strokeStyle="#94a3b8"; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(928,246); ctx.lineTo(928,222); ctx.stroke();
+  ctx.fillStyle="#f59e0b"; ctx.beginPath();
+  ctx.moveTo(928,222); ctx.lineTo(944,227); ctx.lineTo(928,233); ctx.closePath(); ctx.fill();
   // pads + towers
   PADS.forEach(([x,y],i)=>{
     const t=towers.find(t=>t.pad===i);
@@ -498,7 +506,7 @@ $("waveBtn").addEventListener("click",()=>{
   if(towers.length===0&&gold>=KINDS[0]!.cost){ say("Build at least one tower first."); return; }
   running=true; kills=0; leaked=0; enemies=[]; shots=[]; effects=[];
   spawning=waveSize(wave,difficulty); spawnTimer=.25; lastLeft=-1;
-  $("banner").textContent = wave%5===0 ? `👹 BOSS WAVE ${wave}` : `🌊 WAVE ${wave} — ${spawning} enemies`;
+  $("banner").textContent = wave%5===0 ? `BOSS WAVE ${wave}` : `WAVE ${wave} — ${spawning} enemies`;
   say(towers.length===0 ? "No towers and no gold — leak this wave for its gold, or restart."
     : "Hold the line. You can build and upgrade mid-wave.");
   refreshButtons();
